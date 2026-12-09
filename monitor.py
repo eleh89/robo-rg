@@ -1,10 +1,11 @@
+
 """
-Monitor ALL Accor Limitless Experiences - Roland-Garros (v2)
+Monitor ALL Accor Limitless Experiences - Roland-Garros (v3)
 Alertas pelo Telegram quando surgem experiencias novas ou quando alguma
 muda de situacao (ex.: esgotado -> disponivel).
 
 Secrets: TELEGRAM_TOKEN (obrigatorio), TELEGRAM_CHAT_ID (opcional)
-MODO=diagnostico -> envia relatorio detalhado + print da pagina
+MODO=diagnostico -> relatorio + print + arquivo com todos os links
 """
 
 import json
@@ -31,7 +32,7 @@ PAISES = {
 FILTRO_RG = re.compile(r"roland[\s\-_]*garros|philippe[\s\-]*chatrier|suzanne[\s\-]*lenglen", re.I)
 
 SITUACOES = [
-    ("ESGOTADO", r"esgotad|sold[\s\-]*out|épuisé|epuise|complet\b|no longer available|indisponível|unavailable"),
+    ("ESGOTADO", r"esgotad|sold[\s\-]*out|épuisé|epuise|complet\b|no longer available|indisponível|unavailable|out of stock"),
     ("LEILAO", r"leilão|leilao|auction|enchère|enchere|place (a )?bid|fazer lance|dar lance"),
     ("SORTEIO", r"sorteio|prize draw|\bdraw\b|tirage au sort|enter the draw"),
     ("EM_BREVE", r"em breve|coming soon|bientôt|bientot|available from|disponível a partir|disponible à partir|opens on"),
@@ -48,6 +49,27 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 
 TOKEN = os.environ.get("TELEGRAM_TOKEN", "").strip()
 MODO = os.environ.get("MODO", "normal").strip().lower()
+
+JS_LINKS = "els => els.map(e => [e.href, (e.innerText||'').trim()])"
+
+JS_CARTOES = """() => {
+  const out = [];
+  const sel = '.product-item, li.item.product, [class*="product-item"], [class*="product-card"]';
+  document.querySelectorAll(sel).forEach(c => {
+    const a = c.querySelector('a[href]');
+    if (a) out.push([a.href, (c.innerText || '').trim()]);
+  });
+  return out;
+}"""
+
+JS_SELETORES = """() => {
+  const out = [];
+  document.querySelectorAll('select').forEach(s => out.push('SELECT ' + (s.name||s.id) + ': ' +
+     Array.from(s.options).map(o => o.value + '=' + o.text.trim()).join(' | ')));
+  document.querySelectorAll('[class*="country"],[class*="store"],[class*="region"],[class*="language"],[class*="switcher"],[id*="switcher"]')
+    .forEach(e => out.push('ELEM ' + e.tagName + '.' + e.className + ': ' + e.outerHTML.slice(0, 1500)));
+  return out.slice(0, 60);
+}"""
 
 
 # ---------------- TELEGRAM ----------------
@@ -81,19 +103,20 @@ def enviar(chat_id, texto, link=None, rotulo="🔗 Abrir experiência"):
         print("Falha ao enviar Telegram:", e)
 
 
-def enviar_foto(chat_id, png, legenda=""):
+def enviar_arquivo(chat_id, conteudo, legenda="", metodo="sendPhoto", campo="photo",
+                   nome="p.png", tipo="image/png"):
     lim = "----robo" + str(int(time.time()))
     partes = [f"--{lim}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode()
               for k, v in (("chat_id", chat_id), ("caption", legenda))]
-    partes.append(f"--{lim}\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"p.png\"\r\n"
-                  "Content-Type: image/png\r\n\r\n".encode() + png + b"\r\n")
+    partes.append(f"--{lim}\r\nContent-Disposition: form-data; name=\"{campo}\"; filename=\"{nome}\"\r\n"
+                  f"Content-Type: {tipo}\r\n\r\n".encode() + conteudo + b"\r\n")
     partes.append(f"--{lim}--\r\n".encode())
-    req = urllib.request.Request(f"https://api.telegram.org/bot{TOKEN}/sendPhoto", data=b"".join(partes),
+    req = urllib.request.Request(f"https://api.telegram.org/bot{TOKEN}/{metodo}", data=b"".join(partes),
                                  headers={"Content-Type": f"multipart/form-data; boundary={lim}"})
     try:
         urllib.request.urlopen(req, timeout=60)
     except Exception as e:
-        print("Falha ao enviar foto:", e)
+        print("Falha ao enviar arquivo:", e)
 
 
 def esc(t):
@@ -123,31 +146,40 @@ def abrir(pagina, url):
     return resp
 
 
-def coletar_pais(nav, cfg, diag, total_links, fotos):
+def coletar_pais(nav, cfg, diag, total_links, fotos, dump=None):
     ctx = nav.new_context(locale=cfg["locale"], timezone_id=cfg["tz"], user_agent=UA,
                           viewport={"width": 1366, "height": 900},
                           extra_http_headers={"Accept-Language": cfg["locale"]})
     pagina = ctx.new_page()
     produtos = {}
+    paginas_norm = [p.rstrip("/") for p in PAGINAS]
     for url in PAGINAS:
         resp = abrir(pagina, url)
-        links = pagina.eval_on_selector_all(
-            "a[href]", "els => els.map(e => [e.href, (e.innerText||'').trim()])")
+        links = pagina.eval_on_selector_all("a[href]", JS_LINKS)
+        cartoes = pagina.evaluate(JS_CARTOES)
+        pagina_rg = "roland-garros" in url
         total_links.append(len(links))
         if diag is not None:
-            try:
-                texto = pagina.inner_text("body")[:200].replace("\n", " ")
-            except Exception:
-                texto = "(sem corpo)"
             diag.append(f"{cfg['bandeira']} {url}\n  HTTP: {resp.status if resp else '?'} | "
-                        f"título: {pagina.title()} | links: {len(links)}\n"
-                        f"  URL final: {pagina.url}\n  texto: {texto}")
+                        f"links: {len(links)} | cartões de produto: {len(cartoes)}")
             if not fotos:
-                fotos.append(pagina.screenshot())
-        for href, txt in links:
-            if href.startswith(BASE) and (FILTRO_RG.search(href) or FILTRO_RG.search(txt)):
-                href = href.split("#")[0]
-                if href.rstrip("/") not in [p.rstrip("/") for p in PAGINAS]:
+                fotos.append(pagina.screenshot(full_page=True))
+        if dump is not None:
+            dump.append(f"\n===== {url} =====\nCARTOES ({len(cartoes)}):")
+            dump.extend(f"  {h} || {t[:150]}".replace("\n", " / ") for h, t in cartoes)
+            dump.append(f"LINKS ({len(links)}):")
+            dump.extend(f"  {h} || {t[:80]}".replace("\n", " / ") for h, t in links)
+            if pagina_rg:
+                dump.append("SELETORES DE PAIS/IDIOMA:")
+                dump.extend("  " + x for x in pagina.evaluate(JS_SELETORES))
+
+        candidatos = [(h, t, True) for h, t in cartoes] + [(h, t, False) for h, t in links]
+        for href, txt, eh_cartao in candidatos:
+            if not href.startswith(BASE):
+                continue
+            if (eh_cartao and pagina_rg) or FILTRO_RG.search(href) or FILTRO_RG.search(txt):
+                href = href.split("#")[0].split("?")[0]
+                if href.rstrip("/") not in paginas_norm:
                     produtos.setdefault(href, txt.split("\n")[0][:120])
 
     resultado = {}
@@ -186,10 +218,11 @@ def main():
 
     estado = carregar_estado()
     chat = descobrir_chat_id(estado)
-    primeira_vez = not estado.get("produtos")  # sem linha de base valida -> nao alerta
+    primeira_vez = not estado.get("produtos")
     anteriores = estado.get("produtos", {})
     agora = datetime.now(FUSO_BR)
     diag = [] if MODO == "diagnostico" else None
+    dump = [] if MODO == "diagnostico" else None
 
     atuais = {}
     try:
@@ -197,7 +230,8 @@ def main():
             nav = p.chromium.launch(args=["--disable-blink-features=AutomationControlled"])
             total_links, fotos = [], []
             for cod, cfg in PAISES.items():
-                for href, info in coletar_pais(nav, cfg, diag, total_links, fotos).items():
+                d = dump if cod == "BR" else None
+                for href, info in coletar_pais(nav, cfg, diag, total_links, fotos, d).items():
                     item = atuais.setdefault(href, {"nome": info["nome"], "pontos": None, "paises": {}})
                     item["paises"][cod] = info["situacao"]
                     item["pontos"] = info["pontos"] or item["pontos"]
@@ -205,8 +239,12 @@ def main():
 
         if diag is not None:
             if fotos:
-                enviar_foto(chat, fotos[0], "Print da primeira página acessada (Brasil)")
-            linhas = ["🔎 <b>Diagnóstico do robô (v2)</b>", ""] + [esc(d) for d in diag]
+                enviar_arquivo(chat, fotos[0], "Print da página Roland-Garros", "sendDocument",
+                               "document", "pagina.png", "image/png")
+            if dump:
+                enviar_arquivo(chat, "\n".join(dump).encode("utf-8"), "Lista completa de links",
+                               "sendDocument", "document", "diagnostico.txt", "text/plain")
+            linhas = ["🔎 <b>Diagnóstico do robô (v3)</b>", ""] + [esc(x) for x in diag]
             linhas.append(f"\nExperiências de Roland-Garros encontradas: {len(atuais)}")
             for info in list(atuais.values())[:25]:
                 sit = " ".join(f"{PAISES[c]['bandeira']}{s}" for c, s in info["paises"].items())
@@ -214,7 +252,7 @@ def main():
             enviar(chat, "\n".join(linhas))
 
         if sum(total_links) == 0:
-            raise RuntimeError("as páginas carregaram vazias (possível bloqueio do site)")
+            raise RuntimeError("as páginas carregaram vazias (manutenção ou bloqueio do site)")
         estado["falhas"] = 0
         estado["avisou_falha"] = False
     except Exception as e:
