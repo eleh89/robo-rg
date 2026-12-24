@@ -1,7 +1,7 @@
 {
  "avisou_falha": false,
  "chat_id": "1046091990",
- "falhas": 1,
+ "falhas": 0,
  "produtos": {
   "https://limitlessexperiences.accor.com/le-rg-t1-230527-p": {
    "nome": "The Great Game 15 Points. The excitement is starting to build.",
@@ -14,6 +14,6 @@
    "pontos": null
   }
  },
- "ultima_verificacao": "2026-12-24T09:21:58-03:00",
+ "ultima_verificacao": "2026-12-24T11:20:16-03:00",
  "ultimo_resumo": "2026-12-24"
 }
