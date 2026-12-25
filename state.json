@@ -1,19 +1,19 @@
 {
  "avisou_falha": false,
  "chat_id": "1046091990",
- "falhas": 1,
+ "falhas": 0,
  "produtos": {
   "https://limitlessexperiences.accor.com/le-rg-t1-230527-p": {
-   "nome": "Error 503 backend read error",
+   "nome": "The Great Game 15 Points. The excitement is starting to build.",
    "paises": {
-    "BR": "INDEFINIDO",
-    "FR": "INDEFINIDO",
-    "GB": "INDEFINIDO",
-    "US": "INDEFINIDO"
+    "BR": "DISPONIVEL",
+    "FR": "DISPONIVEL",
+    "GB": "DISPONIVEL",
+    "US": "DISPONIVEL"
    },
    "pontos": null
   }
  },
- "ultima_verificacao": "2026-12-25T09:11:38-03:00",
+ "ultima_verificacao": "2026-12-25T10:50:54-03:00",
  "ultimo_resumo": "2026-12-25"
 }
